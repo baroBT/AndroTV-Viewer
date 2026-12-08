@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baro-BT Studios - Odaya Katıl</title>
+    <style>
+        body { background: #121212; color: white; font-family: sans-serif; text-align: center; padding: 20px; }
+        input, button { padding: 10px; margin: 5px; width: 80%; max-width: 300px; border-radius: 5px; border: none; }
+        button { background: #BB86FC; color: #121212; font-weight: bold; cursor: pointer; }
+        #video-container { display: none; margin-top: 20px; }
+        video { width: 100%; max-width: 800px; border: 2px solid #03DAC6; border-radius: 8px; }
+        #mic-btn { background: #FF5252; color: white; }
+        #room-info { margin-top: 10px; color: #03DAC6; }
+    </style>
+</head>
+<body>
+    <h1>Baro-BT Studios</h1>
+    
+    <!-- Odaya Katılma Ekranı -->
+    <div id="join-screen">
+        <input type="text" id="nickname" placeholder="Takma Adınız (Nick)" required><br>
+        <input type="text" id="room-name" placeholder="Oda Adı" required><br>
+        <input type="password" id="room-pass" placeholder="Oda Şifresi" required><br>
+        <button onclick="joinRoom()">Odaya Katıl</button>
+        <p id="error-msg" style="color: red;"></p>
+    </div>
+
+    <!-- Yayın Ekranı -->
+    <div id="video-container">
+        <h2 id="room-info"></h2>
+        <video id="remoteVideo" autoplay playsinline></video>
+        <br>
+        <button id="mic-btn" onclick="toggleMic()">Mikrofonu Aç</button>
+    </div>
+
+    <script>
+        const SIGNAL_SERVER = "wss://androtv-signal-server.onrender.com";
+        let ws, pc, localStream, isMuted = false;
+        let roomName = "", nickname = "";
+
+        function joinRoom() {
+            roomName = document.getElementById('room-name').value;
+            nickname = document.getElementById('nickname').value;
+            let password = document.getElementById('room-pass').value;
+
+            ws = new WebSocket(SIGNAL_SERVER);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ type: 'join_room', room: roomName, password: password, nickname: nickname }));
+            };
+
+            ws.onmessage = async (event) => {
+                let data = JSON.parse(event.data);
+                
+                if (data.type === 'error') {
+                    document.getElementById('error-msg').innerText = data.message;
+                }
+                else if (data.type === 'joined') {
+                    document.getElementById('join-screen').style.display = 'none';
+                    document.getElementById('video-container').style.display = 'block';
+                    document.getElementById('room-info').innerText = "Oda: " + roomName + " (Nick: " + nickname + ")";
+                    
+                    setupPeerConnection();
+                }
+                else if (data.type === 'user_joined') {
+                    console.log("Yeni kullanıcı: " + data.nickname);
+                }
+                else if (data.type === 'signal') {
+                    if (data.sdp) {
+                        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                        if (data.sdp.type === 'offer') {
+                            const answer = await pc.createAnswer();
+                            await pc.setLocalDescription(answer);
+                            ws.send(JSON.stringify({ type: 'signal', signal: { sdp: pc.localDescription } }));
+                        }
+                    } else if (data.ice) {
+                        await pc.addIceCandidate(new RTCIceCandidate(data.ice));
+                    }
+                }
+            };
+        }
+
+        function setupPeerConnection() {
+            const configuration = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+            pc = new RTCPeerConnection(configuration);
+
+            pc.ontrack = (event) => {
+                document.getElementById('remoteVideo').srcObject = event.streams[0];
+            };
+
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    ws.send(JSON.stringify({ type: 'signal', signal: { ice: event.candidate } }));
+                }
+            };
+        }
+
+        async function toggleMic() {
+            if (!localStream) {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+                document.getElementById('mic-btn').innerText = "Mikrofonu Kapat";
+                document.getElementById('mic-btn').style.background = "#4CAF50";
+            } else {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+                document.getElementById('mic-btn').innerText = "Mikrofonu Aç";
+                document.getElementById('mic-btn').style.background = "#FF5252";
+            }
+        }
+    </script>
+</body>
+</html>
